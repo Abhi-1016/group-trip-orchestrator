@@ -1,74 +1,126 @@
-# Group Trip Orchestrator (prototype)
+# Group Trip Orchestrator — Governed Multi-Agent Travel Planning Proof of Concept
 
-A Track A prototype for the MAAO term project: an agentic redesign of group trip planning for an online travel agency. One orchestrator coordinates six agents; agents **propose**, a rule engine **verifies**, and people **approve** anything involving money.
+[![MAAO Track A](https://img.shields.io/badge/MAAO%20Track%20A-Functional%20POC-blue.svg)]()
+[![License](https://img.shields.io/badge/license-MIT-green.svg)]()
 
-All travellers, prices, flights, hotels and availability in this repo are **synthetic demo data**.
+**Group Trip Orchestrator** is a governed, seven-agent collaborative group travel planning proof of concept developed for **Managing Autonomous and Agentic Organizations (MAAO)** at **IIM Lucknow** (Track A: Functional Proof of Concept / Working Prototype).
 
-## What is real and what is simulated
+> **Core Design Principle:** **LLM proposes. Rules verify. Humans approve. System executes.**
 
-| Part | Status |
-|---|---|
-| **Scheduler agent** (proposes travel window and outbound flight) | **Live LLM call** via the server's `/agent` endpoint. Output is checked by the rule engine before use. |
-| **Consensus agent** (explains a blocked over-budget activity and recommends a next step) | **Live LLM call**, checked by the rule engine (no leaked private budgets, valid alternatives only). |
-| **Rule engine** (`js/agents/rule-engine.js`) | Deterministic code: common availability, hard constraints, cheapest feasible flight, budget privacy, approval gates. Unit-tested. |
-| **Audit log, kill switch, plan-lock clock** | Real, in the Agent trace panel (bottom-right). Export the log as JSON. |
-| Preference, Payment, Booking and Support agents | **Scripted** state-machine steps, not LLM-backed. Bookings and payments are mocked. |
-| Chat commands (`@Orchestrator swap Day 2 and Day 3`) | Regex parsing, not an LLM. |
-| Flight, hotel, cab and activity catalogues, member date picks | Synthetic input data in `js/ota-data.js` and `js/ota-state.js`. |
+- **Repository**: https://github.com/Abhi-1016/group-trip-orchestrator
+- **Live Static Preview (Simulation Mode)**: https://abhi-1016.github.io/group-trip-orchestrator/
 
-If no LLM key is configured, the two live agent steps show as **unavailable** in the chat and the trace panel. There is no canned fallback output.
+---
 
-## How decision rights work
+## 1. Project Overview & MAAO Track A Alignment
 
-| Decision | Agent does | A person decides | Hard rule (in code) |
-|---|---|---|---|
-| Dates | Scheduler proposes a window and flight | Trip admin approves | Dates must be free for everyone; flight must meet every hard constraint and be the cheapest feasible |
-| Budget | Consensus explains and recommends | The affected member approves a higher cap | A hard budget limit beats the group's wish; private budgets are never stated in chat |
-| Payment | Reminders and mandate set-up | Each member authorises their own share; admin confirms the pool | Pool cannot be confirmed until every member has authorised (the "Fast-Track (Demo)" button bypasses this and is logged as a demo shortcut) |
-| Booking | Booking steps run in order | Admin confirms the pool first | The kill switch blocks every booking action and every LLM call |
+Group travel planning across 4–5 friends suffers from multi-stakeholder coordination friction: conflicting schedules, hidden individual budget ceilings, majority voting steamrolling minority constraints, premature hotel bookings without confirmed flights, and opaque automated execution.
 
-The plan-lock clock records how long the group took to lock its plan against the 72-hour target.
+**Group Trip Orchestrator** implements:
 
-## Running it
+- **Redistribution of Decision Rights**: Seven specialized agents have scoped advisory and preparation rights; only humans (Individual Travellers, Trip Admin, Operations) hold binding approval authority.
+- **Human-in-the-Loop Governance**: Explicit workflow states (`Awaiting human approval`, `Validation failed`, `Approved`, `Rejected`, `Executed`, `Escalated`), a persistent 72-hour planning lock countdown, and an authoritative Emergency Kill Switch (**Pause Autonomous Execution**).
+- **Delegated Financial Authority**: Individual **Group Wallet** authorizations via **Simulated Payment Gateway** with HMAC-SHA256 signed approvals, integer INR/paise validation, and proposal-version invalidation on material changes.
+- **Transparency & Auditability**: Both an embedded `#tab-preview-governance` tab and a full **Governance Console** modal displaying Live Agent Activity Trace, hash-chained/append-only redacted JSONL audit logs, monitoring metrics, and explicit synthetic-data / live-vs-simulation mode banners.
 
-Requires Node 18+. No dependencies.
+---
 
-```bash
-# Pick ONE provider (the key stays on the server and is never sent to the browser)
-ANTHROPIC_API_KEY=... node scratch/server.js
-OPENAI_API_KEY=...    node scratch/server.js
-GEMINI_API_KEY=...    node scratch/server.js
+## 2. Seven-Agent System Architecture
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/AGENT_SPECIFICATIONS.md](docs/AGENT_SPECIFICATIONS.md) for the full Mermaid diagram and detailed agent contracts.
+
+1. **Orchestrator** (`Deterministic Coordinator`): Coordinates specialized agents, tracks `planVersion` / `proposalVersion`, manages workflow dependencies, and enforces escalation gates & kill switch checks.
+2. **Preference Agent** (`Hybrid`): Normalizes structured and natural-language preferences, separating non-negotiable hard constraints from soft preferences.
+3. **Consensus Agent** (`Deterministic Multi-Factor Engine`): Gates feasibility with Rule 1 (hard constraints override majority votes) and computes dynamic weighted scores (`js/agents/scoring.js`, `js/agentic/scoring.js`).
+4. **Scheduler Agent** (`Live LLM — Workflow A + Deterministic Validator`): Synthesizes optimal dates across member calendars and catalog flights via `POST /agent`.
+5. **Payment Agent** (`Integer Ledger + Live LLM — Workflow B`): Computes exact integer splits, enforces individual spending caps (Rule 3), and generates personalized budget-escalation explanations via `POST /agent`.
+6. **Booking Agent** (`Deterministic Guarded Executor`): Executes simulated bookings in strict dependency order (flights before accommodation — Rule 5) after verifying human approvals & kill switch state.
+7. **Support Agent** (`Deterministic Policy + Live LLM — Workflow C`): Monitors simulated disruptions, ranks recovery strategies constrained to catalog options, and escalates refunds above ₹5,000 to Operations (Rule 4).
+
+---
+
+## 3. Implemented vs. Simulated Capabilities
+
+| Capability | Status | Details |
+|---|---|---|
+| **Server-Side LLM Inference** | **Genuine (Live API)** | `POST /agent` calls Google Gemini (`gemini-3.5-flash-lite`), OpenAI, or Anthropic via `server/llm-provider.js` and `backend/llm-provider.js`. |
+| **JSON Schema & Policy Guardrails** | **Genuine (Deterministic)** | `Ajv` schema validation + `js/governance/policy-engine.js` & `js/agentic/rule-engine.js` enforcing Rules 1–6 across backend and frontend. |
+| **Kill Switch, Audit Log & Prompt Logging** | **Genuine (Authoritative)** | Server-enforced kill switch (`HTTP 403`/`409`), HMAC-SHA256 approval signatures, persistent runtime state, and redacted JSONL logs in `logs/`. |
+| **Dynamic Consensus Scoring** | **Genuine (Calculated)** | Computes hard feasibility and interactive weighted scores from member budgets, diets, pace, and calendar overlap. |
+| **Travel Inventory, PNRs & Payments** | **Simulated (Academic POC)** | Flights, hotels, cabs, activity passes, and Group Wallet / Simulated Payment Gateway settlements use synthetic datasets; zero real payments or bookings are executed. |
+
+---
+
+## 4. Repository Structure
+
+```
+├── index.html                  # App shell, transparency & governance control bar
+├── css/                        # gto-theme.css (core UI), governance.css (Governance Console/bar)
+├── js/
+│   ├── app.js                  # Entry point, persona switcher, governance bar wiring
+│   ├── trip-state.js           # Unified reactive store bridging workspace & server governance
+│   ├── trip-data.js            # Synthetic trip inventory, policies, 5-friend demo profile
+│   ├── agentic/                # Server-authoritative governance engine, integer paise, HMAC client
+│   ├── governance/             # Policy config, deterministic Rule 1–6 validators, schemas
+│   ├── agents/                 # Agent contracts, TripOrchestrator, dynamic scoring engine
+│   ├── components/             # Permission matrix, booking console, interactive scoring, chat/itinerary
+│   └── views/                  # Split workspace (fullscreen-chat.js), governance-panels.js, governance-console.js
+├── server/                     # app.js (authoritative API), llm-provider.js, env.js, logger.js
+├── backend/                    # agent-handler.js (Ajv + Workflow A/B/C), governance-store.js, validator.js, logger.js
+├── scratch/                    # Unified server.js entrypoint & automated verification suites
+├── scripts/                    # run-all-tests.js, export-logs.js, generate-docs.mjs
+└── docs/                       # Architecture, agent specs, governance rules, prompts, demo guide, test results
 ```
 
-Open http://127.0.0.1:8080/index.html. The server binds to localhost only, because `/agent` spends your API key.
+---
 
-Optional environment variables: `LLM_PROVIDER`, `LLM_MODEL` (defaults: `claude-sonnet-5-5`, `gpt-4o-mini`, `gemini-2.0-flash`; change them if your account uses other models), `PORT`, `HOST`, `AGENT_LOG_DIR`.
+## 5. Local Setup & Startup Instructions
 
-The static GitHub Pages version cannot call `/agent`, so the live agents only work when you run the server locally. Demo from the local server, or record a screen capture of it.
+### Live Agentic Mode (Full Backend + Live LLM)
+```bash
+git clone https://github.com/Abhi-1016/group-trip-orchestrator.git
+cd group-trip-orchestrator
+npm install            # installs Ajv schema validator (use npm.cmd in restricted PowerShell)
+cp .env.example .env   # set LLM_PROVIDER, LLM_API_KEY, LLM_MODEL
+node scratch/server.js
+```
+Open `http://localhost:8080/index.html` (or set `PORT=8089` if `8080` is occupied). The header status pill displays **`Live LLM Mode (<provider> / <model>)`**.
 
-### Demo path for the two live agents
+### Static / Simulation Mode (GitHub Pages Compatible)
+If served statically without `scratch/server.js` (or with no `LLM_API_KEY` configured), `/api/health` is unavailable and the application automatically enters **`Simulation Mode — Live LLM inference unavailable`**, using clearly labelled deterministic fallbacks.
 
-1. Open the chat and move to the calendar step; use the calendar action that records everyone's dates. The Scheduler agent runs and its proposal appears with every rule check ticked in the Agent trace panel.
-2. On the activities step, add an activity that pushes a member over their personal budget. The rule blocks it, then the Consensus agent explains and recommends. The member approves a higher cap to add it.
-3. Flip the kill switch and try a booking step: it is blocked and logged.
+| Variable | Default | Purpose |
+|---|---|---|
+| `LLM_PROVIDER` | `gemini` | Provider (`gemini`, `openai`, `anthropic`) |
+| `LLM_API_KEY` | — | Server-side API key; never sent to browser JS or committed |
+| `LLM_MODEL` | `gemini-3.5-flash-lite` | Model identifier |
+| `LLM_TIMEOUT_MS` | `25000` | Per-call request timeout |
+| `AGENT_RATE_LIMIT_PER_MIN` | `30` | Per-IP rate limit on agent workflows |
+| `PORT` | `8080` | HTTP server port |
 
-## Prompts and outputs for the report appendix
+---
 
-Every LLM call (system prompt, input, raw reply, parsed output, model, latency) is appended to `agent-logs/agent-log.jsonl`. System prompts are in `scratch/agent-prompts.js`. The audit log can also be exported from the trace panel.
-
-## Tests
+## 6. Testing, Verification & Prompt Log Export
 
 ```bash
-node scratch/test-agents.js            # agents, rule engine, /agent endpoint (fake provider), kill switch, approvals
-node scratch/test-end-to-end-booking-flow.js
-node scratch/test-calendar-macro-gating.js
-# ...and the other scratch/test-*.js suites
+# Run all automated suites across both governance engines & UI/state modules
+npm test               # node scripts/run-all-tests.js
+
+# Run live LLM verification (requires valid LLM_API_KEY in .env)
+node scratch/test-live-llm-workflows.mjs
+node scratch/test-agentic-live-llm.mjs
+
+# Export sanitized prompt/response and audit logs for academic appendix
+npm run export-logs -- docs/examples/exported-appendix.json
 ```
 
-Known pre-existing failures (unchanged by this work): `test-state.js`, `test-enhancements-round3.js` (cuisine stop insertion) and one assertion in `test-render-macro-cards.js` (a chat-tag chip).
+See [docs/DEMO_GUIDE.md](docs/DEMO_GUIDE.md), [docs/GOVERNANCE.md](docs/GOVERNANCE.md), [docs/PROMPT_DOCUMENTATION.md](docs/PROMPT_DOCUMENTATION.md), and [docs/TEST_RESULTS.md](docs/TEST_RESULTS.md).
 
-## Not done yet
+---
 
-- Operations approval above a set amount for changes and refunds is not implemented as a rule.
-- `js/components/scoring-engine.js` still uses fixed demo factors.
-- Flight and hotel `feasibilityNote` strings in `js/ota-data.js` are static catalogue annotations, not agent output.
+## 7. Security, Privacy & Known Limitations
+
+- The LLM API key lives exclusively in server-side `.env` (gitignored); `.env`, `.git/`, `logs/`, `data/runtime/`, `server/`, and `backend/` are blocked from static HTTP access.
+- Server logs redact API keys, bearer tokens, emails, phone numbers, and UPI IDs automatically.
+- User personas (`Kabir`, `Priya`, `Rohan`, `Tanya`, `Aditi`, `Operations Desk`) use a simulated perspective switcher (`X-Actor-Id`) for demonstration rather than OAuth/SSO sessions; production deployment would bind `X-Actor-Id` to verified session tokens.
+- All travel inventory, PNRs, disruption events, and Group Wallet balances are synthetic academic data; no real financial transactions are executed.
